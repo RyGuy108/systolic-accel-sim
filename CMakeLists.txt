@@ -17,16 +17,23 @@ add_library(accel_core
   src/memory.cpp
   src/ops.cpp
   src/program_io.cpp
+  src/runtime.cpp
 )
 target_include_directories(accel_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(accel_core PUBLIC cxx_std_20)
 set_target_properties(accel_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+find_package(Threads REQUIRED)
+target_link_libraries(accel_core PUBLIC Threads::Threads)
+
+# Shared library with a C ABI, loaded by the Python front end through ctypes.
+add_library(accelrt SHARED src/c_api.cpp)
+target_link_libraries(accelrt PRIVATE accel_core)
 
 add_executable(accelsim src/main.cpp)
 target_link_libraries(accelsim PRIVATE accel_core)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  foreach(target accel_core accelsim)
+  foreach(target accel_core accelsim accelrt)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
   endforeach()
   if(ACCEL_ENABLE_SANITIZERS)
@@ -52,8 +59,16 @@ if(BUILD_TESTING AND ACCEL_BUILD_TESTS)
                COMMAND "${Python3_EXECUTABLE}" -m pytest -q
                        "${CMAKE_CURRENT_SOURCE_DIR}/tests/python"
                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+      # A sanitizer build of the shared library cannot be loaded into a plain
+      # Python process, so those tests skip the runtime and compiler checks.
+      if(ACCEL_ENABLE_SANITIZERS)
+        set(ACCEL_RT_FOR_TESTS "none")
+      else()
+        set(ACCEL_RT_FOR_TESTS "$<TARGET_FILE:accelrt>")
+      endif()
       set_tests_properties(numpy_reference PROPERTIES
-                           ENVIRONMENT "ACCELSIM=$<TARGET_FILE:accelsim>")
+                           ENVIRONMENT "ACCELSIM=$<TARGET_FILE:accelsim>;ACCEL_RT_LIB=${ACCEL_RT_FOR_TESTS}"
+                           TIMEOUT 900)
     else()
       message(STATUS "numpy/pytest not found: skipping the NumPy reference tests")
     endif()

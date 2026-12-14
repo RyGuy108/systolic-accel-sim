@@ -1,0 +1,16 @@
+[project]
+name = "accelc"
+version = "0.1.0"
+description = "Compiler and runtime bindings for the systolic accelerator simulator"
+requires-python = ">=3.10"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+torch = ["torch"]
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["accelc"]
