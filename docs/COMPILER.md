@@ -84,5 +84,6 @@ For the MNIST MLP (784 -> 128 -> 10), int16:
 | 784 -> 128 | 256 | 80 | 128 KiB | 64 KiB | 40 KiB | 20 KiB |
 | 128 -> 10 | 1024 | 104 | 40 KiB | none | 208 KiB | 3.25 KiB |
 
-Phase 3 runs everything in order: each copy finishes before the next instruction issues.
-Phase 4 adds int8, fusing the epilogue into the matmul, and double-buffered DMA.
+This is the phase 3 layout. Phase 3 runs everything in order: each copy finishes before
+the next instruction issues. Phase 4 adds int8, the fused epilogue, double-buffered DMA
+and a bank-aware layout (`Options` in `compiler.py`); see [PERFORMANCE.md](PERFORMANCE.md).

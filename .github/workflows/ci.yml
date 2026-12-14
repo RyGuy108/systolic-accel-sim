@@ -44,3 +44,33 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --test-dir build --output-on-failure
+
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang-format
+        run: clang-format --dry-run --Werror src/*.cpp src/*.hpp tests/*.cpp
+
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: data/mnist
+          key: mnist-v1
+      - name: One-command demo
+        run: ./demo.sh --json out/demo.json
+      - name: Check the result
+        run: |
+          python - <<'PY'
+          import json
+          result = json.load(open("out/demo.json"))
+          print(json.dumps({k: v for k, v in result.items() if k != "cycle"}, indent=2))
+          assert result["bit_exact"] and result["cycle_same_as_functional"]
+          assert result["agree"] >= 0.995 * result["test_images"]
+          PY

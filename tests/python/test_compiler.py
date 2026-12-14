@@ -174,3 +174,46 @@ def test_tiling_splits_blocks_and_chunks():
         compiled = compile_model(model, x, dev, DType.I16)
         logits, _ = compiled.run(x)
     assert np.array_equal(logits, compiled.quant.reference(compiled.quant.quantize_input(x)))
+
+
+@needs_torch
+@pytest.mark.parametrize("fuse", [False, True])
+@pytest.mark.parametrize("double_buffer", [False, True])
+@pytest.mark.parametrize("bank_layout", [False, True])
+@pytest.mark.parametrize("dtype", [DType.I8, DType.I16])
+def test_optimizations_keep_results_bit_exact(fuse, double_buffer, bank_layout, dtype):
+    from accelc import Device
+    from accelc.compiler import Options, compile_model
+
+    model = small_mlp(70, 36, 10)
+    x = np.random.default_rng(4).random((45, 70)).astype(np.float32)
+    options = Options(fuse=fuse, double_buffer=double_buffer, bank_layout=bank_layout)
+    for mode in ("functional", "cycle"):
+        with Device(mode) as dev:
+            compiled = compile_model(model, x, dev, dtype, options)
+            logits, _ = compiled.run(x)
+        assert np.array_equal(logits,
+                              compiled.quant.reference(compiled.quant.quantize_input(x)))
+
+
+@needs_torch
+def test_each_optimization_removes_the_stall_it_targets():
+    from accelc import Device
+    from accelc.compiler import Options, compile_model
+
+    # Big enough that layer 1 needs several K-chunks, so there is a copy to overlap.
+    model = small_mlp(784, 128, 10)
+    x = np.random.default_rng(5).random((256, 784)).astype(np.float32)
+
+    def stats(options):
+        with Device("cycle") as dev:
+            return compile_model(model, x, dev, DType.I8, options).run(x)[1]
+
+    base = stats(Options())
+    fused = stats(Options(fuse=True))
+    buffered = stats(Options(fuse=True, double_buffer=True))
+    banked = stats(Options(fuse=True, double_buffer=True, bank_layout=True))
+    assert fused["vector_busy"] < base["vector_busy"]
+    assert buffered["core_wait_dma"] < fused["core_wait_dma"]
+    assert base["matrix_bank_stalls"] > 0 and banked["matrix_bank_stalls"] == 0
+    assert banked["cycles"] < buffered["cycles"] < fused["cycles"] < base["cycles"]
