@@ -14,6 +14,7 @@
 #include "isa.hpp"
 #include "memory.hpp"
 #include "ops.hpp"
+#include "runtime.hpp"
 
 namespace {
 
@@ -381,6 +382,53 @@ void test_trace_is_written() {
   check(json.find("\"stream\"") != std::string::npos, "trace has the stream phase");
 }
 
+// ---- Phase 3: runtime ----
+
+void test_allocator() {
+  accel::DramAllocator heap(0, 1 << 20);
+  const uint32_t a = heap.allocate(100);
+  const uint32_t b = heap.allocate(1000, 256);
+  const uint32_t c = heap.allocate(10);
+  check(a != 0 && a % 64 == 0 && b % 256 == 0, "allocations are aligned and never 0");
+  check(b >= a + 100 && c >= b + 1000, "allocations do not overlap");
+  const uint64_t before = heap.bytes_free();
+  heap.release(b);
+  heap.release(a);
+  heap.release(c);
+  check(heap.live_allocations() == 0, "everything released");
+  check(heap.bytes_free() > before && heap.bytes_free() == (1 << 20) - 0x1000,
+        "free blocks merge back into one");
+  expect_throw<std::invalid_argument>([&] { heap.release(a); },
+                                      "double free is caught");
+  expect_throw<std::bad_alloc>([&] { (void)heap.allocate(2 << 20); }, "out of memory");
+}
+
+void test_device_launch_and_wait() {
+  for (const auto mode : {accel::SimMode::kFunctional, accel::SimMode::kCycle}) {
+    accel::Device device(mode, {}, 1 << 20);
+    const uint32_t buffer = device.alloc(64);
+    std::vector<uint8_t> data(64);
+    for (size_t i = 0; i < data.size(); ++i) data[i] = static_cast<uint8_t>(i);
+    device.write(buffer, data);
+    const std::string source =
+        "load dst=0x80000000 src0=" + std::to_string(buffer) +
+        " rows=1 cols=64\nstore dst=" + std::to_string(buffer + 0) +
+        " src0=0x80000020 rows=1 cols=32\nhalt\n";
+    const auto first = device.launch(accel::assemble(source));
+    const auto second = device.launch(accel::assemble("sync\nhalt\n"));
+    const auto result = device.wait(first);
+    check(result.ok, "launch succeeds");
+    check(device.wait(second).ok, "queued launches run in order");
+    std::vector<uint8_t> back(64);
+    device.read(buffer, back);
+    check(back[0] == 32 && back[31] == 63 && back[32] == 32, "program moved the bytes");
+    const auto failing = device.launch(accel::assemble("sync\n"));
+    const auto bad = device.wait(failing);
+    check(!bad.ok && bad.error.find("without halt") != std::string::npos,
+          "launch errors come back through wait");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -399,6 +447,8 @@ int main() {
   test_missing_sync_is_reported();
   test_cycle_matches_functional();
   test_trace_is_written();
+  test_allocator();
+  test_device_launch_and_wait();
   if (failures == 0) std::cout << "all unit tests passed\n";
   return failures == 0 ? 0 : 1;
 }
