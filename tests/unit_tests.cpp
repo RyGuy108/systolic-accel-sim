@@ -1,4 +1,6 @@
 #include <array>
+#include <cmath>
+#include <sstream>
 #include <cstdint>
 #include <iostream>
 #include <random>
@@ -7,6 +9,7 @@
 #include <vector>
 
 #include "assembler.hpp"
+#include "cycle.hpp"
 #include "functional.hpp"
 #include "isa.hpp"
 #include "memory.hpp"
@@ -157,6 +160,202 @@ void test_functional_errors() {
   }
 }
 
+// ---- Phase 2: cycle-level timing ----
+
+accel::CycleStats run_cycles(const std::string& source, accel::Memory& memory,
+                             accel::TimingConfig config = {}) {
+  accel::CycleSim sim(memory, config);
+  return sim.run(accel::assemble(source));
+}
+
+void test_single_tile_hand_count() {
+  // Hand count (docs/TIMING.md): 8 weight-load cycles, then m + 2*8 - 1 stream cycles.
+  accel::Memory memory(1 << 16, 1 << 14);
+  const auto matmul = run_cycles(R"(
+    matmul dst=0x80000100 src0=0x80000000 src1=0x80000040 m=8 k=8 n=8
+    halt
+  )", memory);
+  check(matmul.matrix_busy == 8 + 8 + 15, "one 8x8x8 tile keeps the array busy 31 cycles");
+  check(matmul.matrix_weight_load == 8, "weight load takes one cycle per array row");
+  check(matmul.cycles == 1 + 31, "issue cycle plus the matmul");
+  check(matmul.pe_ops == 512 && matmul.macs == 512, "512 useful MACs");
+
+  // Whole phase 1 program: two 8-row loads (100 latency + 8 one-row beats),
+  // the matmul, and a 256-byte store (100 + 8 rows * 2 beats).
+  const auto program = run_cycles(R"(
+    load   dst=0x80000000 src0=0x0 rows=8 cols=8
+    load   dst=0x80000040 src0=0x40 rows=8 cols=8
+    matmul dst=0x80000100 src0=0x80000000 src1=0x80000040 m=8 k=8 n=8
+    store  dst=0x1000 src0=0x80000100 rows=8 cols=32
+    halt
+  )", memory);
+  check(program.cycles == 1 + 108 + 108 + 31 + 116, "full program matches the hand count");
+  check(program.dma_bytes == 64 + 64 + 256, "DMA byte count");
+}
+
+void test_utilization_grows_with_m() {
+  accel::Memory memory(1 << 16, 1 << 16);
+  const auto tall = run_cycles(R"(
+    matmul dst=0x80004000 src0=0x80000000 src1=0x80003000 m=512 k=8 n=8
+    halt
+  )", memory);
+  check(tall.matrix_busy == 8 + 512 + 15, "m=512 streams for m + 15 cycles");
+  const double expected = 512.0 * 64.0 / (64.0 * (8 + 512 + 15));
+  check(std::abs(tall.array_active_utilization() - expected) < 1e-12,
+        "active utilization is useful MACs over PE-cycles");
+  check(tall.array_active_utilization() > 0.95, "fill and drain amortize over tall tiles");
+}
+
+void test_int16_runs_four_passes() {
+  accel::Memory memory(1 << 16, 1 << 14);
+  const auto stats = run_cycles(R"(
+    matmul dst=0x80001000 src0=0x80000000 src1=0x80000800 m=16 k=8 n=8 type=i16
+    halt
+  )", memory);
+  check(stats.matrix_busy == 4 * (8 + 16 + 15), "int16 is four int8 passes");
+  check(stats.macs == 16 * 64 && stats.pe_ops == 4 * 16 * 64, "pass work counted");
+}
+
+void test_bank_conflicts_stall_vector_unit() {
+  accel::Memory memory(1 << 16, 1 << 14);
+  // 8 lanes of int32 = 32 bytes = 4 bank words per operand. Operands 32 bytes
+  // apart land in different banks; 64 bytes apart they share all four.
+  const auto apart = run_cycles(R"(
+    add dst=0x80002000 src0=0x80000000 src1=0x80000020 rows=1 cols=64
+    halt
+  )", memory);
+  const auto clash = run_cycles(R"(
+    add dst=0x80002000 src0=0x80000000 src1=0x80000040 rows=1 cols=64
+    halt
+  )", memory);
+  check(apart.vector_bank_stalls == 0, "no conflict when operands sit in different banks");
+  check(clash.vector_bank_stalls == 8, "one stall per beat when both reads hit one bank");
+  check(clash.vector_busy == apart.vector_busy + 8, "conflicts cost cycles");
+}
+
+void test_dma_overlaps_compute() {
+  accel::Memory memory(1 << 20, 1 << 16);
+  const std::string compute =
+      "matmul dst=0x80008000 src0=0x80000000 src1=0x80007000 m=256 k=8 n=8\n";
+  const auto serial = run_cycles(
+      "load dst=0x80001000 src0=0x0 rows=1 cols=4096\n" + compute + "halt\n", memory);
+  const auto overlapped = run_cycles(
+      "dma dst=0x80001000 src0=0x0 rows=1 cols=4096\n" + compute + "sync\nhalt\n", memory);
+  check(overlapped.cycles < serial.cycles, "async DMA overlaps the matmul");
+  check(overlapped.dma_bank_stalls > 0, "DMA loses bank ports to the array while overlapping");
+}
+
+void test_missing_sync_is_reported() {
+  accel::Memory memory(1 << 16, 1 << 14);
+  accel::CycleSim sim(memory);
+  try {
+    sim.run(accel::assemble(R"(
+      dma    dst=0x80000000 src0=0x0 rows=8 cols=8
+      matmul dst=0x80000100 src0=0x80000000 src1=0x80000040 m=8 k=8 n=8
+      halt
+    )"));
+    check(false, "reading a DMA destination before sync is a hazard");
+  } catch (const accel::SimError& error) {
+    check(error.pc == 1, "hazard names the instruction that raced");
+  }
+  const auto fine = run_cycles(R"(
+    dma    dst=0x80000000 src0=0x0 rows=8 cols=8
+    sync
+    matmul dst=0x80000100 src0=0x80000000 src1=0x80000040 m=8 k=8 n=8
+    halt
+  )", memory);
+  check(fine.instructions == 4, "with sync the program runs");
+}
+
+std::string random_program(std::mt19937& rng) {
+  // Random but legal programs over fixed scratchpad regions:
+  // A at 0x0000, W at 0x4000, C at 0x8000 (int32), V at 0xC000, Q at 0xE000.
+  std::ostringstream out;
+  auto pick = [&](int low, int high) {
+    return std::uniform_int_distribution<int>(low, high)(rng);
+  };
+  out << ".equ S 0x80000000\n";
+  out << "load dst=S src0=0x0 rows=1 cols=16384\n";
+  out << "load dst=S+0x8000 src0=0x8000 rows=1 cols=24576\n";
+  for (int i = 0; i < 12; ++i) {
+    switch (pick(0, 4)) {
+      case 0: {
+        const int m = pick(1, 60);
+        const int k = pick(1, 8);
+        const int n = pick(1, 8);
+        const bool i16 = pick(0, 1) == 1;
+        out << "matmul dst=S+0x8000 src0=S+" << pick(0, 64) * 2 << " src1=S+0x4000 m=" << m
+            << " k=" << k << " n=" << n << (i16 ? " type=i16" : " type=i8")
+            << " src0_stride=" << 16 * (i16 ? 2 : 1) << (pick(0, 1) ? " acc" : "");
+        if (pick(0, 2) == 0) out << " bias=S+0xC000 relu";
+        out << '\n';
+        if (pick(0, 3) == 0) {
+          out << "matmul dst=S+0xE000 src0=S src1=S+0x4000 m=" << m << " k=" << k
+              << " n=" << n << " out=i8 scale=" << pick(1, 3000) << " shift=" << pick(8, 20)
+              << " relu\n";
+        }
+        break;
+      }
+      case 1:
+        out << "add dst=S+0xC000 src0=S+0x8000 src1=S+0x8100 rows=" << pick(1, 20)
+            << " cols=" << pick(1, 30) << (pick(0, 1) ? " bcast" : "") << '\n';
+        break;
+      case 2:
+        out << "relu dst=S+0x8000 src0=S+0x8000 rows=" << pick(1, 10) << " cols="
+            << pick(1, 40) << '\n';
+        break;
+      case 3:
+        out << "requant dst=S+0xE000 src0=S+0x8000 rows=" << pick(1, 10) << " cols="
+            << pick(1, 40) << " out=" << (pick(0, 1) ? "i8" : "i16")
+            << " scale=" << pick(-500, 5000) << " shift=" << pick(0, 24) << '\n';
+        break;
+      case 4:
+        out << "dma dst=0x20000 src0=S+0x8000 rows=" << pick(1, 8) << " cols=" << pick(1, 64)
+            << " src0_stride=64\nsync\n";
+        break;
+    }
+  }
+  out << "store dst=0x40000 src0=S rows=2 cols=32768\nhalt\n";
+  return out.str();
+}
+
+void test_cycle_matches_functional() {
+  std::mt19937 rng(11);
+  bool all_equal = true;
+  for (int trial = 0; trial < 40; ++trial) {
+    const auto source = random_program(rng);
+    const auto data = random_bytes(rng, 0x10000);
+    accel::Memory functional_memory(1 << 20, 1 << 16);
+    accel::Memory cycle_memory(1 << 20, 1 << 16);
+    functional_memory.write(0, data);
+    cycle_memory.write(0, data);
+    const auto program = accel::assemble(source);
+    accel::FunctionalSim(functional_memory).run(program);
+    accel::CycleSim(cycle_memory).run(program);
+    const bool equal = functional_memory.read(0, 1 << 20) == cycle_memory.read(0, 1 << 20) &&
+                       functional_memory.read(accel::kSpmBase, 1 << 16) ==
+                           cycle_memory.read(accel::kSpmBase, 1 << 16);
+    if (!equal) std::cerr << "mismatch on program:\n" << source;
+    all_equal = all_equal && equal;
+  }
+  check(all_equal, "cycle simulator results equal the functional simulator on 40 programs");
+}
+
+void test_trace_is_written() {
+  accel::Memory memory(1 << 16, 1 << 14);
+  accel::CycleSim sim(memory);
+  sim.enable_trace();
+  sim.run(accel::assemble(R"(
+    load   dst=0x80000000 src0=0x0 rows=8 cols=8
+    matmul dst=0x80000100 src0=0x80000000 src1=0x80000040 m=8 k=8 n=8
+    halt
+  )"));
+  const auto json = sim.trace().to_json();
+  check(json.find("\"traceEvents\"") != std::string::npos, "trace has an event list");
+  check(json.find("\"load weights\"") != std::string::npos, "trace has the weight load");
+  check(json.find("\"stream\"") != std::string::npos, "trace has the stream phase");
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +366,14 @@ int main() {
   test_validation();
   test_functional_matmul();
   test_functional_errors();
+  test_single_tile_hand_count();
+  test_utilization_grows_with_m();
+  test_int16_runs_four_passes();
+  test_bank_conflicts_stall_vector_unit();
+  test_dma_overlaps_compute();
+  test_missing_sync_is_reported();
+  test_cycle_matches_functional();
+  test_trace_is_written();
   if (failures == 0) std::cout << "all unit tests passed\n";
   return failures == 0 ? 0 : 1;
 }

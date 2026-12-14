@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "cycle.hpp"
 #include "functional.hpp"
 #include "isa.hpp"
 #include "memory.hpp"
@@ -15,6 +16,11 @@ constexpr const char* kUsage = R"(usage:
   accelsim run PROGRAM [options]     run a .s/.asm or binary program
       --init FILE@ADDR               copy FILE into memory at ADDR first (repeatable)
       --dump ADDR:LENGTH:FILE        write memory to FILE after the run (repeatable)
+      --mode cycle|functional        cycle-level timing (default) or results only
+      --trace FILE                   write a Chrome trace (chrome://tracing, Perfetto)
+      --stats-json FILE              write cycle statistics as JSON
+      --dram-latency N               DRAM latency in cycles (default 100)
+      --dma-bandwidth N              DMA bytes per cycle (default 16)
   accelsim asm SOURCE.s -o OUT.bin   assemble to the 32-byte binary encoding
   accelsim disasm PROGRAM            print a program as assembly
 )";
@@ -43,6 +49,10 @@ int run_command(const std::vector<std::string>& args) {
   const auto program = accel::load_program(args[0]);
   accel::Memory memory;
   std::vector<Dump> dumps;
+  std::string mode = "cycle";
+  std::string trace_path;
+  std::string stats_path;
+  accel::TimingConfig config;
   for (size_t i = 1; i < args.size(); ++i) {
     const std::string& flag = args[i];
     if (i + 1 >= args.size()) throw UsageError(flag + " needs a value");
@@ -61,15 +71,47 @@ int run_command(const std::vector<std::string>& args) {
       dumps.push_back({parse_address(value.substr(0, first)),
                        parse_address(value.substr(first + 1, second - first - 1)),
                        value.substr(second + 1)});
+    } else if (flag == "--mode") {
+      if (value != "cycle" && value != "functional") {
+        throw UsageError("--mode is cycle or functional");
+      }
+      mode = value;
+    } else if (flag == "--trace") {
+      trace_path = value;
+    } else if (flag == "--stats-json") {
+      stats_path = value;
+    } else if (flag == "--dram-latency") {
+      config.dram_latency = parse_address(value);
+    } else if (flag == "--dma-bandwidth") {
+      config.dma_bytes_per_cycle = parse_address(value);
+      if (config.dma_bytes_per_cycle == 0) throw UsageError("bandwidth must be > 0");
     } else {
       throw UsageError("unknown option " + flag);
     }
   }
 
-  accel::FunctionalSim sim(memory);
-  const auto stats = sim.run(program);
-  std::cout << "instructions " << stats.instructions << "\nmacs " << stats.macs
-            << "\nbytes_copied " << stats.bytes_copied << '\n';
+  if (mode == "functional") {
+    if (!trace_path.empty() || !stats_path.empty()) {
+      throw UsageError("--trace and --stats-json need --mode cycle");
+    }
+    accel::FunctionalSim sim(memory);
+    const auto stats = sim.run(program);
+    std::cout << "instructions " << stats.instructions << "\nmacs " << stats.macs
+              << "\nbytes_copied " << stats.bytes_copied << '\n';
+  } else {
+    accel::CycleSim sim(memory, config);
+    if (!trace_path.empty()) sim.enable_trace();
+    const auto stats = sim.run(program);
+    std::cout << stats.to_text();
+    if (!trace_path.empty()) {
+      const auto json = sim.trace().to_json();
+      accel::write_file(trace_path, std::vector<uint8_t>(json.begin(), json.end()));
+    }
+    if (!stats_path.empty()) {
+      const auto json = stats.to_json() + "\n";
+      accel::write_file(stats_path, std::vector<uint8_t>(json.begin(), json.end()));
+    }
+  }
   for (const auto& dump : dumps) {
     accel::write_file(dump.path, memory.read(dump.address, dump.length));
   }

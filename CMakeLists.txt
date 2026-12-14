@@ -11,6 +11,7 @@ endif()
 
 add_library(accel_core
   src/assembler.cpp
+  src/cycle.cpp
   src/functional.cpp
   src/isa.cpp
   src/memory.cpp

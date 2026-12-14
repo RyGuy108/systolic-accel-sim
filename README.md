@@ -22,4 +22,9 @@ ctest --test-dir build --output-on-failure
 ./build/accelsim disasm examples/matmul_8x8.s
 ```
 
-The instruction set, memory map and assembly syntax are in [docs/ISA.md](docs/ISA.md).
+`run` prints cycles, MACs, array utilization and stall counts. Add `--trace out.json`
+for a Chrome trace (open it at ui.perfetto.dev), or `--mode functional` to skip timing.
+
+- [docs/ISA.md](docs/ISA.md): instruction set, memory map and assembly syntax
+- [docs/TIMING.md](docs/TIMING.md): the cycle model, the hand count for one tile, and where
+  stalls come from
