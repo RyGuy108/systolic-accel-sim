@@ -1,3 +1,25 @@
 # Systolic Accelerator Simulator
 
-C++ simulator, runtime and tiny compiler for a small systolic-array AI accelerator.
+A C++20 simulator, runtime and tiny compiler for a small AI accelerator built around an
+8x8 int8 systolic array with an on-chip scratchpad and a DMA engine.
+
+## Build and test
+
+Use CMake 3.20+ and a C++20 compiler. The NumPy cross-checks need Python 3 with `numpy`
+and `pytest`.
+
+```bash
+cmake -S . -B build
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+## Run a program
+
+```bash
+./build/accelsim run examples/matmul_8x8.s --init a.bin@0x0 --init w.bin@0x40 \
+    --dump 0x1000:256:c.bin
+./build/accelsim disasm examples/matmul_8x8.s
+```
+
+The instruction set, memory map and assembly syntax are in [docs/ISA.md](docs/ISA.md).
