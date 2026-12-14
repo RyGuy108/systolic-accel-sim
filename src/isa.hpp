@@ -41,10 +41,10 @@ std::optional<DType> dtype_from_name(std::string_view name);
 
 namespace flag {
 inline constexpr uint8_t kAccumulate = 1 << 0;  // MATMUL: C += A*W instead of C = A*W
-inline constexpr uint8_t kBroadcast = 1 << 1;   // ADD: reuse row 0 of src1 for every row
-inline constexpr uint8_t kBias = 1 << 2;        // MATMUL epilogue: add int32 bias[n]
-inline constexpr uint8_t kRelu = 1 << 3;        // MATMUL epilogue / REQUANT: clamp at 0
-inline constexpr uint8_t kRequant = 1 << 4;     // MATMUL epilogue: requantize to out_type
+inline constexpr uint8_t kBroadcast = 1 << 1;  // ADD: reuse row 0 of src1 for every row
+inline constexpr uint8_t kBias = 1 << 2;       // MATMUL epilogue: add int32 bias[n]
+inline constexpr uint8_t kRelu = 1 << 3;       // MATMUL epilogue / REQUANT: clamp at 0
+inline constexpr uint8_t kRequant = 1 << 4;  // MATMUL epilogue: requantize to out_type
 }  // namespace flag
 
 struct Instr {
@@ -69,8 +69,8 @@ struct Instr {
   uint32_t src0_stride = 0;
   uint32_t src1_stride = 0;
 
-  uint32_t bias = 0;   // MATMUL fused bias vector (int32[n])
-  int32_t scale = 0;   // REQUANT: y = round(x * scale / 2^shift)
+  uint32_t bias = 0;  // MATMUL fused bias vector (int32[n])
+  int32_t scale = 0;  // REQUANT: y = round(x * scale / 2^shift)
   uint32_t shift = 0;
 
   bool has(uint8_t flag) const { return (flags & flag) != 0; }

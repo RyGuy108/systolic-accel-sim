@@ -16,22 +16,22 @@
 namespace accel {
 
 struct TimingConfig {
-  uint32_t spm_banks = 8;           // word-interleaved banks
-  uint32_t bank_word_bytes = 8;     // each bank port moves one 8-byte word per cycle
-  uint32_t dram_latency = 100;      // cycles before a DRAM-side DMA moves its first byte
-  uint32_t spm_copy_latency = 4;    // latency of an SPM-to-SPM DMA
+  uint32_t spm_banks = 8;         // word-interleaved banks
+  uint32_t bank_word_bytes = 8;   // each bank port moves one 8-byte word per cycle
+  uint32_t dram_latency = 100;    // cycles before a DRAM-side DMA moves its first byte
+  uint32_t spm_copy_latency = 4;  // latency of an SPM-to-SPM DMA
   uint32_t dma_bytes_per_cycle = 16;
   uint32_t dma_queue_depth = 8;
-  uint32_t vector_lanes = 8;        // int32 elements per cycle
-  uint32_t vector_latency = 2;      // pipeline drain after the last beat
+  uint32_t vector_lanes = 8;    // int32 elements per cycle
+  uint32_t vector_latency = 2;  // pipeline drain after the last beat
 };
 
 struct CycleStats {
   uint64_t cycles = 0;
   uint64_t instructions = 0;
-  uint64_t macs = 0;           // useful multiply-accumulates (m * k * n per matmul)
-  uint64_t pe_ops = 0;         // MACs the array performed, counting int16 passes
-  uint64_t matrix_busy = 0;    // cycles the array was loading weights or streaming
+  uint64_t macs = 0;         // useful multiply-accumulates (m * k * n per matmul)
+  uint64_t pe_ops = 0;       // MACs the array performed, counting int16 passes
+  uint64_t matrix_busy = 0;  // cycles the array was loading weights or streaming
   uint64_t matrix_weight_load = 0;
   uint64_t matrix_bank_stalls = 0;
   uint64_t vector_busy = 0;
@@ -39,8 +39,8 @@ struct CycleStats {
   uint64_t dma_busy = 0;
   uint64_t dma_bank_stalls = 0;
   uint64_t dma_bytes = 0;
-  uint64_t core_wait_dma = 0;     // core stalled on LOAD/STORE/SYNC or a full DMA queue
-  uint64_t core_wait_compute = 0; // core stalled on MATMUL or a vector instruction
+  uint64_t core_wait_dma = 0;  // core stalled on LOAD/STORE/SYNC or a full DMA queue
+  uint64_t core_wait_compute = 0;  // core stalled on MATMUL or a vector instruction
 
   // Useful PE work divided by what 64 PEs could do over the whole run.
   double array_utilization() const;
@@ -121,7 +121,7 @@ class CycleSim {
     size_t pc;
     uint64_t start_cycle = 0;
     uint64_t phase_start = 0;
-    int pass = 0;     // int16 runs four int8 passes
+    int pass = 0;  // int16 runs four int8 passes
     int passes = 1;
     bool loading_weights = true;
     uint32_t step = 0;  // weight row, or stream cycle
@@ -131,8 +131,8 @@ class CycleSim {
     std::array<std::array<int32_t, kArrayDim>, kArrayDim> weight{};
     std::array<std::array<int32_t, kArrayDim>, kArrayDim> a_reg{};
     std::array<std::array<int32_t, kArrayDim>, kArrayDim> psum{};
-    std::vector<std::array<int32_t, kArrayDim>> a_rows;   // this pass's input rows
-    std::vector<std::array<int64_t, kArrayDim>> result;   // combined over passes
+    std::vector<std::array<int32_t, kArrayDim>> a_rows;  // this pass's input rows
+    std::vector<std::array<int64_t, kArrayDim>> result;  // combined over passes
   };
 
   struct VectorJob {

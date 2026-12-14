@@ -28,9 +28,9 @@ class Parser {
     size_t start = 0;
     while (start <= text.size()) {
       const auto plus = text.find('+', start);
-      const auto term = text.substr(start, plus == std::string_view::npos
-                                               ? std::string_view::npos
-                                               : plus - start);
+      const auto term =
+          text.substr(start, plus == std::string_view::npos ? std::string_view::npos
+                                                            : plus - start);
       total += term_value(term, line);
       if (plus == std::string_view::npos) break;
       start = plus + 1;
@@ -46,11 +46,13 @@ class Parser {
     const bool negative = term.front() == '-';
     std::string_view digits = negative ? term.substr(1) : term;
     int base = 10;
-    if (digits.size() > 2 && digits[0] == '0' && (digits[1] == 'x' || digits[1] == 'X')) {
+    if (digits.size() > 2 && digits[0] == '0' &&
+        (digits[1] == 'x' || digits[1] == 'X')) {
       base = 16;
       digits = digits.substr(2);
     }
-    if (!digits.empty() && std::isdigit(static_cast<unsigned char>(term[negative])) != 0) {
+    if (!digits.empty() &&
+        std::isdigit(static_cast<unsigned char>(term[negative])) != 0) {
       uint64_t parsed = 0;
       const auto [end, error] =
           std::from_chars(digits.data(), digits.data() + digits.size(), parsed, base);
@@ -93,7 +95,8 @@ std::vector<Instr> assemble(std::string_view source) {
     if (words.empty()) continue;
 
     if (words[0] == ".equ") {
-      if (words.size() != 3) throw AsmError(line_number, ".equ takes a name and a value");
+      if (words.size() != 3)
+        throw AsmError(line_number, ".equ takes a name and a value");
       parser.define(words[1], parser.value(words[2], line_number));
       continue;
     }

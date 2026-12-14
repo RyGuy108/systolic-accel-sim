@@ -57,15 +57,15 @@ int32_t operand_part(int32_t value, DType type, bool high) {
 
 double CycleStats::array_utilization() const {
   return cycles == 0 ? 0.0
-                     : static_cast<double>(pe_ops) /
-                           (static_cast<double>(kDim * kDim) * static_cast<double>(cycles));
+                     : static_cast<double>(pe_ops) / (static_cast<double>(kDim * kDim) *
+                                                      static_cast<double>(cycles));
 }
 
 double CycleStats::array_active_utilization() const {
-  return matrix_busy == 0 ? 0.0
-                          : static_cast<double>(pe_ops) /
-                                (static_cast<double>(kDim * kDim) *
-                                 static_cast<double>(matrix_busy));
+  return matrix_busy == 0
+             ? 0.0
+             : static_cast<double>(pe_ops) / (static_cast<double>(kDim * kDim) *
+                                              static_cast<double>(matrix_busy));
 }
 
 std::string CycleStats::to_json() const {
@@ -76,9 +76,9 @@ std::string CycleStats::to_json() const {
       << ",\"matrix_weight_load\":" << matrix_weight_load
       << ",\"matrix_bank_stalls\":" << matrix_bank_stalls
       << ",\"vector_busy\":" << vector_busy
-      << ",\"vector_bank_stalls\":" << vector_bank_stalls << ",\"dma_busy\":" << dma_busy
-      << ",\"dma_bank_stalls\":" << dma_bank_stalls << ",\"dma_bytes\":" << dma_bytes
-      << ",\"core_wait_dma\":" << core_wait_dma
+      << ",\"vector_bank_stalls\":" << vector_bank_stalls
+      << ",\"dma_busy\":" << dma_busy << ",\"dma_bank_stalls\":" << dma_bank_stalls
+      << ",\"dma_bytes\":" << dma_bytes << ",\"core_wait_dma\":" << core_wait_dma
       << ",\"core_wait_compute\":" << core_wait_compute
       << ",\"array_utilization\":" << array_utilization()
       << ",\"array_active_utilization\":" << array_active_utilization() << "}";
@@ -97,11 +97,10 @@ std::string CycleStats::to_text() const {
       << "\narray_utilization " << percent(array_utilization())
       << "\narray_active_utilization " << percent(array_active_utilization())
       << "\nmatrix_busy " << matrix_busy << " (weight load " << matrix_weight_load
-      << ", bank stalls " << matrix_bank_stalls << ")"
-      << "\nvector_busy " << vector_busy << " (bank stalls " << vector_bank_stalls << ")"
-      << "\ndma_busy " << dma_busy << " (bank stalls " << dma_bank_stalls << ", "
-      << dma_bytes << " bytes)"
-      << "\ncore_wait_dma " << core_wait_dma << "\ncore_wait_compute "
+      << ", bank stalls " << matrix_bank_stalls << ")" << "\nvector_busy "
+      << vector_busy << " (bank stalls " << vector_bank_stalls << ")" << "\ndma_busy "
+      << dma_busy << " (bank stalls " << dma_bank_stalls << ", " << dma_bytes
+      << " bytes)" << "\ncore_wait_dma " << core_wait_dma << "\ncore_wait_compute "
       << core_wait_compute << '\n';
   return out.str();
 }
@@ -110,7 +109,8 @@ void Trace::add(Lane lane, std::string name, uint64_t start, uint64_t duration,
                 std::string args_json) {
   std::ostringstream out;
   out << "{\"name\":\"" << name << "\",\"ph\":\"X\",\"pid\":1,\"tid\":" << lane
-      << ",\"ts\":" << start << ",\"dur\":" << duration << ",\"args\":" << args_json << "}";
+      << ",\"ts\":" << start << ",\"dur\":" << duration << ",\"args\":" << args_json
+      << "}";
   events_.push_back(out.str());
 }
 
@@ -147,7 +147,8 @@ void BankArbiter::new_cycle() {
   std::fill(write_busy_.begin(), write_busy_.end(), 0);
 }
 
-void BankArbiter::add_range(Beat& beat, uint32_t addr, uint32_t length, bool write) const {
+void BankArbiter::add_range(Beat& beat, uint32_t addr, uint32_t length,
+                            bool write) const {
   if (length == 0 || addr < kSpmBase) return;
   const uint32_t offset = addr - kSpmBase;
   const uint32_t first = offset / config_.bank_word_bytes;
@@ -181,22 +182,25 @@ void CycleSim::check_hazards(const Instr& instr, size_t pc) const {
   if (instr.op == Opcode::kMatmul) {
     const auto out_size = static_cast<uint32_t>(
         dtype_size(instr.has(flag::kRequant) ? instr.out_type : DType::kI32));
-    reads.push_back(span_2d(instr.src0, instr.rows, instr.k * in_size, instr.src0_pitch()));
+    reads.push_back(
+        span_2d(instr.src0, instr.rows, instr.k * in_size, instr.src0_pitch()));
     reads.push_back(span_2d(instr.src1, instr.k, kDim * in_size, instr.src1_pitch()));
     if (instr.has(flag::kBias)) reads.push_back(span_2d(instr.bias, 1, instr.n * 4, 0));
-    const Span out = span_2d(instr.dst, instr.rows, instr.n * out_size, instr.dst_pitch());
+    const Span out =
+        span_2d(instr.dst, instr.rows, instr.n * out_size, instr.dst_pitch());
     writes.push_back(out);
     if (instr.has(flag::kAccumulate)) reads.push_back(out);
   } else {
     const auto out_size = static_cast<uint32_t>(
         dtype_size(instr.op == Opcode::kRequant ? instr.out_type : DType::kI32));
-    reads.push_back(span_2d(instr.src0, instr.rows, instr.cols * 4, instr.src0_pitch()));
+    reads.push_back(
+        span_2d(instr.src0, instr.rows, instr.cols * 4, instr.src0_pitch()));
     if (instr.op == Opcode::kAdd) {
       const uint32_t rows = instr.has(flag::kBroadcast) ? 1 : instr.rows;
       reads.push_back(span_2d(instr.src1, rows, instr.cols * 4, instr.src1_pitch()));
     }
-    writes.push_back(span_2d(instr.dst, instr.rows, instr.cols * out_size,
-                             instr.dst_pitch()));
+    writes.push_back(
+        span_2d(instr.dst, instr.rows, instr.cols * out_size, instr.dst_pitch()));
   }
   for (const auto& job : dma_queue_) {
     const Instr& copy = job.instr;
@@ -281,10 +285,11 @@ void CycleSim::matrix_load_pass_weights(MatrixJob& job) {
   for (uint32_t col = 0; col < kDim; ++col) {
     int32_t value = 0;
     if (row < instr.k && col < instr.n) {
-      const uint32_t addr = instr.src1 + row * instr.src1_pitch() +
-                            col * static_cast<uint32_t>(in_size);
-      value = operand_part(load_element(memory_.bytes(addr, in_size).data(), instr.in_type),
-                           instr.in_type, high);
+      const uint32_t addr =
+          instr.src1 + row * instr.src1_pitch() + col * static_cast<uint32_t>(in_size);
+      value =
+          operand_part(load_element(memory_.bytes(addr, in_size).data(), instr.in_type),
+                       instr.in_type, high);
     }
     job.weight[row][col] = value;
   }
@@ -307,8 +312,8 @@ void CycleSim::matrix_grid_step(MatrixJob& job) {
       }
       const int32_t p_in = r == 0 ? 0 : job.psum[r - 1][c];
       job.a_reg[r][c] = a_in;
-      job.psum[r][c] = static_cast<int32_t>(static_cast<uint32_t>(p_in) +
-                                            static_cast<uint32_t>(a_in * job.weight[r][c]));
+      job.psum[r][c] = static_cast<int32_t>(
+          static_cast<uint32_t>(p_in) + static_cast<uint32_t>(a_in * job.weight[r][c]));
     }
   }
   // Column c's bottom PE now holds the finished dot product for row
@@ -330,9 +335,9 @@ void CycleSim::matrix_write_row(MatrixJob& job, uint32_t m) {
   for (uint32_t j = 0; j < instr.n; ++j) {
     auto acc = static_cast<int32_t>(static_cast<uint32_t>(job.result[m][j]));
     if (instr.has(flag::kAccumulate)) {
-      acc = static_cast<int32_t>(static_cast<uint32_t>(acc) +
-                                 static_cast<uint32_t>(
-                                     load_element(row.data() + j * 4, DType::kI32)));
+      acc = static_cast<int32_t>(
+          static_cast<uint32_t>(acc) +
+          static_cast<uint32_t>(load_element(row.data() + j * 4, DType::kI32)));
     }
     store_element(row.data() + j * out_size, out_type,
                   matmul_epilogue(instr, memory_, j, acc));
@@ -379,18 +384,20 @@ void CycleSim::tick_matrix() {
   const bool last_pass = job.pass + 1 == job.passes;
   const uint32_t t = job.step;
   const bool reads_a = t < instr.rows;
-  const bool writes_c = last_pass && t >= kStreamOverhead && t - kStreamOverhead < instr.rows;
+  const bool writes_c =
+      last_pass && t >= kStreamOverhead && t - kStreamOverhead < instr.rows;
   if (!job.beat_built) {
     if (reads_a) {
-      arbiter_.add_range(job.beat, instr.src0 + t * instr.src0_pitch(), instr.k * in_size,
-                         false);
+      arbiter_.add_range(job.beat, instr.src0 + t * instr.src0_pitch(),
+                         instr.k * in_size, false);
     }
     if (writes_c) {
       const uint32_t addr = instr.dst + (t - kStreamOverhead) * instr.dst_pitch();
       const auto out_size = static_cast<uint32_t>(
           dtype_size(instr.has(flag::kRequant) ? instr.out_type : DType::kI32));
       arbiter_.add_range(job.beat, addr, instr.n * out_size, true);
-      if (instr.has(flag::kAccumulate)) arbiter_.add_range(job.beat, addr, instr.n * 4, false);
+      if (instr.has(flag::kAccumulate))
+        arbiter_.add_range(job.beat, addr, instr.n * 4, false);
     }
     job.beat_built = true;
   }
@@ -404,8 +411,8 @@ void CycleSim::tick_matrix() {
     const bool high = kInt16Passes[static_cast<size_t>(job.pass)].a_high;
     auto row = memory_.bytes(instr.src0 + t * instr.src0_pitch(), instr.k * in_size);
     for (uint32_t kk = 0; kk < instr.k; ++kk) {
-      job.a_rows[t][kk] = operand_part(load_element(row.data() + kk * in_size, instr.in_type),
-                                       instr.in_type, high);
+      job.a_rows[t][kk] = operand_part(
+          load_element(row.data() + kk * in_size, instr.in_type), instr.in_type, high);
     }
   }
   if (writes_c) matrix_write_row(job, t - kStreamOverhead);
@@ -413,9 +420,9 @@ void CycleSim::tick_matrix() {
 
   if (++job.step == instr.rows + kStreamOverhead) {
     if (trace_enabled_) {
-      trace_.add(Trace::kMatrix, job.passes > 1 ? "stream (pass " +
-                                                      std::to_string(job.pass + 1) + "/4)"
-                                                : "stream",
+      trace_.add(Trace::kMatrix,
+                 job.passes > 1 ? "stream (pass " + std::to_string(job.pass + 1) + "/4)"
+                                : "stream",
                  job.phase_start, cycle_ - job.phase_start + 1,
                  json_args(job.pc, "\"m\":" + std::to_string(instr.rows)));
     }
@@ -442,11 +449,13 @@ void CycleSim::tick_vector() {
     if (!job.beat_built) {
       const auto out_size = static_cast<uint32_t>(
           dtype_size(instr.op == Opcode::kRequant ? instr.out_type : DType::kI32));
-      arbiter_.add_range(job.beat, instr.src0 + job.row * instr.src0_pitch() + job.col * 4,
+      arbiter_.add_range(job.beat,
+                         instr.src0 + job.row * instr.src0_pitch() + job.col * 4,
                          lanes * 4, false);
       if (instr.op == Opcode::kAdd) {
         const uint32_t b_row = instr.has(flag::kBroadcast) ? 0 : job.row;
-        arbiter_.add_range(job.beat, instr.src1 + b_row * instr.src1_pitch() + job.col * 4,
+        arbiter_.add_range(job.beat,
+                           instr.src1 + b_row * instr.src1_pitch() + job.col * 4,
                            lanes * 4, false);
       }
       arbiter_.add_range(job.beat,

@@ -122,15 +122,16 @@ void validate(const Instr& instr, const Memory& memory) {
     case Opcode::kAdd:
     case Opcode::kRelu:
     case Opcode::kRequant: {
-      require(instr.rows > 0 && instr.cols > 0, "vector op needs rows > 0 and cols > 0");
+      require(instr.rows > 0 && instr.cols > 0,
+              "vector op needs rows > 0 and cols > 0");
       const bool requant = instr.op == Opcode::kRequant;
       require(!requant || instr.out_type != DType::kI32, "requant output is i8 or i16");
       const auto out_size =
           static_cast<uint32_t>(dtype_size(requant ? instr.out_type : DType::kI32));
       require_spm(memory, instr.src0, instr.rows, instr.cols * 4, instr.src0_pitch(),
                   "vector input");
-      require_spm(memory, instr.dst, instr.rows, instr.cols * out_size, instr.dst_pitch(),
-                  "vector output");
+      require_spm(memory, instr.dst, instr.rows, instr.cols * out_size,
+                  instr.dst_pitch(), "vector output");
       if (instr.op == Opcode::kAdd) {
         const uint32_t rows = instr.has(flag::kBroadcast) ? 1 : instr.rows;
         require_spm(memory, instr.src1, rows, instr.cols * 4, instr.src1_pitch(),
@@ -178,28 +179,29 @@ void execute_matmul(const Instr& instr, Memory& memory) {
   std::vector<int32_t> weights(kArrayDim * kArrayDim);
   for (uint32_t kk = 0; kk < instr.k; ++kk) {
     for (uint32_t j = 0; j < instr.n; ++j) {
-      const uint32_t addr = instr.src1 + kk * instr.src1_pitch() +
-                            j * static_cast<uint32_t>(in_size);
+      const uint32_t addr =
+          instr.src1 + kk * instr.src1_pitch() + j * static_cast<uint32_t>(in_size);
       weights[kk * kArrayDim + j] =
           load_element(memory.bytes(addr, in_size).data(), instr.in_type);
     }
   }
   for (uint32_t m = 0; m < instr.rows; ++m) {
-    const auto a_row = memory.bytes(instr.src0 + m * instr.src0_pitch(), instr.k * in_size);
+    const auto a_row =
+        memory.bytes(instr.src0 + m * instr.src0_pitch(), instr.k * in_size);
     auto c_row = memory.bytes(instr.dst + m * instr.dst_pitch(), instr.n * out_size);
     for (uint32_t j = 0; j < instr.n; ++j) {
       // 64-bit sum, then wrap to the 32-bit accumulator the hardware has.
       int64_t sum = 0;
       for (uint32_t kk = 0; kk < instr.k; ++kk) {
-        sum += static_cast<int64_t>(load_element(a_row.data() + kk * in_size,
-                                                 instr.in_type)) *
+        sum += static_cast<int64_t>(
+                   load_element(a_row.data() + kk * in_size, instr.in_type)) *
                weights[kk * kArrayDim + j];
       }
       auto acc = static_cast<int32_t>(static_cast<uint32_t>(sum));
       if (instr.has(flag::kAccumulate)) {
-        acc = static_cast<int32_t>(static_cast<uint32_t>(acc) +
-                                   static_cast<uint32_t>(load_element(
-                                       c_row.data() + j * 4, DType::kI32)));
+        acc = static_cast<int32_t>(
+            static_cast<uint32_t>(acc) +
+            static_cast<uint32_t>(load_element(c_row.data() + j * 4, DType::kI32)));
       }
       store_element(c_row.data() + j * out_size, out_type,
                     matmul_epilogue(instr, memory, j, acc));
@@ -211,7 +213,8 @@ void execute_vector(const Instr& instr, Memory& memory) {
   const DType out_type = instr.op == Opcode::kRequant ? instr.out_type : DType::kI32;
   const size_t out_size = dtype_size(out_type);
   for (uint32_t row = 0; row < instr.rows; ++row) {
-    const auto src0 = memory.bytes(instr.src0 + row * instr.src0_pitch(), instr.cols * 4);
+    const auto src0 =
+        memory.bytes(instr.src0 + row * instr.src0_pitch(), instr.cols * 4);
     std::vector<int32_t> result(instr.cols);
     for (uint32_t col = 0; col < instr.cols; ++col) {
       const int32_t a = load_element(src0.data() + col * 4, DType::kI32);
@@ -220,8 +223,8 @@ void execute_vector(const Instr& instr, Memory& memory) {
           const uint32_t b_row = instr.has(flag::kBroadcast) ? 0 : row;
           const uint32_t addr = instr.src1 + b_row * instr.src1_pitch() + col * 4;
           const int32_t b = load_element(memory.bytes(addr, 4).data(), DType::kI32);
-          result[col] = static_cast<int32_t>(static_cast<uint32_t>(a) +
-                                             static_cast<uint32_t>(b));
+          result[col] =
+              static_cast<int32_t>(static_cast<uint32_t>(a) + static_cast<uint32_t>(b));
           break;
         }
         case Opcode::kRelu:

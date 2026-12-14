@@ -1,9 +1,9 @@
 #include <array>
 #include <cmath>
-#include <sstream>
 #include <cstdint>
 #include <iostream>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -57,22 +57,27 @@ void test_encode_round_trip() {
   check(decoded == program, "binary encoding round-trips");
   std::string text;
   for (const auto& instr : program) text += accel::disassemble(instr) + "\n";
-  check(accel::assemble(text) == program, "disassembly assembles back to the same program");
+  check(accel::assemble(text) == program,
+        "disassembly assembles back to the same program");
   check(program[4].has(accel::flag::kBias) && program[4].has(accel::flag::kRequant),
         "bias= and out= turn on the matmul epilogue");
 }
 
 void test_assembler_errors() {
-  expect_throw<accel::AsmError>([] { accel::assemble("jump dst=1"); }, "unknown opcode");
-  expect_throw<accel::AsmError>([] { accel::assemble("load dst=nope"); }, "unknown symbol");
-  expect_throw<accel::AsmError>([] { accel::assemble("matmul k=300"); }, "k must fit 8 bits");
+  expect_throw<accel::AsmError>([] { accel::assemble("jump dst=1"); },
+                                "unknown opcode");
+  expect_throw<accel::AsmError>([] { accel::assemble("load dst=nope"); },
+                                "unknown symbol");
+  expect_throw<accel::AsmError>([] { accel::assemble("matmul k=300"); },
+                                "k must fit 8 bits");
   expect_throw<accel::AsmError>([] { accel::assemble("relu wat"); }, "unknown flag");
 }
 
 void test_requantize() {
   using accel::DType;
   check(accel::requantize(5, 1, 1, false, DType::kI8) == 3, "2.5 rounds half up to 3");
-  check(accel::requantize(-5, 1, 1, false, DType::kI8) == -2, "-2.5 rounds half up to -2");
+  check(accel::requantize(-5, 1, 1, false, DType::kI8) == -2,
+        "-2.5 rounds half up to -2");
   check(accel::requantize(1000, 1, 0, false, DType::kI8) == 127, "saturates high");
   check(accel::requantize(-1000, 1, 0, false, DType::kI8) == -128, "saturates low");
   check(accel::requantize(-40, 3, 2, true, DType::kI16) == 0, "relu clamps at zero");
@@ -83,10 +88,12 @@ void test_requantize() {
 void test_memory_bounds() {
   accel::Memory memory(1024, 256);
   check(memory.region_of(0x10) == accel::Region::kDram, "low addresses are DRAM");
-  check(memory.region_of(accel::kSpmBase + 255) == accel::Region::kSpm, "scratchpad end");
+  check(memory.region_of(accel::kSpmBase + 255) == accel::Region::kSpm,
+        "scratchpad end");
   expect_throw<accel::MemoryError>([&] { (void)memory.region_of(4096); }, "unmapped");
-  expect_throw<accel::MemoryError>([&] { (void)memory.bytes(accel::kSpmBase + 250, 8); },
-                                   "access past scratchpad end");
+  expect_throw<accel::MemoryError>(
+      [&] { (void)memory.bytes(accel::kSpmBase + 250, 8); },
+      "access past scratchpad end");
   expect_throw<accel::MemoryError>(
       [&] { (void)memory.check_2d(accel::kSpmBase, 4, 64, 80); }, "2D access past end");
 }
@@ -174,8 +181,10 @@ void test_single_tile_hand_count() {
   const auto matmul = run_cycles(R"(
     matmul dst=0x80000100 src0=0x80000000 src1=0x80000040 m=8 k=8 n=8
     halt
-  )", memory);
-  check(matmul.matrix_busy == 8 + 8 + 15, "one 8x8x8 tile keeps the array busy 31 cycles");
+  )",
+                                 memory);
+  check(matmul.matrix_busy == 8 + 8 + 15,
+        "one 8x8x8 tile keeps the array busy 31 cycles");
   check(matmul.matrix_weight_load == 8, "weight load takes one cycle per array row");
   check(matmul.cycles == 1 + 31, "issue cycle plus the matmul");
   check(matmul.pe_ops == 512 && matmul.macs == 512, "512 useful MACs");
@@ -188,8 +197,10 @@ void test_single_tile_hand_count() {
     matmul dst=0x80000100 src0=0x80000000 src1=0x80000040 m=8 k=8 n=8
     store  dst=0x1000 src0=0x80000100 rows=8 cols=32
     halt
-  )", memory);
-  check(program.cycles == 1 + 108 + 108 + 31 + 116, "full program matches the hand count");
+  )",
+                                  memory);
+  check(program.cycles == 1 + 108 + 108 + 31 + 116,
+        "full program matches the hand count");
   check(program.dma_bytes == 64 + 64 + 256, "DMA byte count");
 }
 
@@ -198,12 +209,14 @@ void test_utilization_grows_with_m() {
   const auto tall = run_cycles(R"(
     matmul dst=0x80004000 src0=0x80000000 src1=0x80003000 m=512 k=8 n=8
     halt
-  )", memory);
+  )",
+                               memory);
   check(tall.matrix_busy == 8 + 512 + 15, "m=512 streams for m + 15 cycles");
   const double expected = 512.0 * 64.0 / (64.0 * (8 + 512 + 15));
   check(std::abs(tall.array_active_utilization() - expected) < 1e-12,
         "active utilization is useful MACs over PE-cycles");
-  check(tall.array_active_utilization() > 0.95, "fill and drain amortize over tall tiles");
+  check(tall.array_active_utilization() > 0.95,
+        "fill and drain amortize over tall tiles");
 }
 
 void test_int16_runs_four_passes() {
@@ -211,7 +224,8 @@ void test_int16_runs_four_passes() {
   const auto stats = run_cycles(R"(
     matmul dst=0x80001000 src0=0x80000000 src1=0x80000800 m=16 k=8 n=8 type=i16
     halt
-  )", memory);
+  )",
+                                memory);
   check(stats.matrix_busy == 4 * (8 + 16 + 15), "int16 is four int8 passes");
   check(stats.macs == 16 * 64 && stats.pe_ops == 4 * 16 * 64, "pass work counted");
 }
@@ -223,13 +237,17 @@ void test_bank_conflicts_stall_vector_unit() {
   const auto apart = run_cycles(R"(
     add dst=0x80002000 src0=0x80000000 src1=0x80000020 rows=1 cols=64
     halt
-  )", memory);
+  )",
+                                memory);
   const auto clash = run_cycles(R"(
     add dst=0x80002000 src0=0x80000000 src1=0x80000040 rows=1 cols=64
     halt
-  )", memory);
-  check(apart.vector_bank_stalls == 0, "no conflict when operands sit in different banks");
-  check(clash.vector_bank_stalls == 8, "one stall per beat when both reads hit one bank");
+  )",
+                                memory);
+  check(apart.vector_bank_stalls == 0,
+        "no conflict when operands sit in different banks");
+  check(clash.vector_bank_stalls == 8,
+        "one stall per beat when both reads hit one bank");
   check(clash.vector_busy == apart.vector_busy + 8, "conflicts cost cycles");
 }
 
@@ -240,9 +258,11 @@ void test_dma_overlaps_compute() {
   const auto serial = run_cycles(
       "load dst=0x80001000 src0=0x0 rows=1 cols=4096\n" + compute + "halt\n", memory);
   const auto overlapped = run_cycles(
-      "dma dst=0x80001000 src0=0x0 rows=1 cols=4096\n" + compute + "sync\nhalt\n", memory);
+      "dma dst=0x80001000 src0=0x0 rows=1 cols=4096\n" + compute + "sync\nhalt\n",
+      memory);
   check(overlapped.cycles < serial.cycles, "async DMA overlaps the matmul");
-  check(overlapped.dma_bank_stalls > 0, "DMA loses bank ports to the array while overlapping");
+  check(overlapped.dma_bank_stalls > 0,
+        "DMA loses bank ports to the array while overlapping");
 }
 
 void test_missing_sync_is_reported() {
@@ -263,7 +283,8 @@ void test_missing_sync_is_reported() {
     sync
     matmul dst=0x80000100 src0=0x80000000 src1=0x80000040 m=8 k=8 n=8
     halt
-  )", memory);
+  )",
+                               memory);
   check(fine.instructions == 4, "with sync the program runs");
 }
 
@@ -284,15 +305,16 @@ std::string random_program(std::mt19937& rng) {
         const int k = pick(1, 8);
         const int n = pick(1, 8);
         const bool i16 = pick(0, 1) == 1;
-        out << "matmul dst=S+0x8000 src0=S+" << pick(0, 64) * 2 << " src1=S+0x4000 m=" << m
-            << " k=" << k << " n=" << n << (i16 ? " type=i16" : " type=i8")
-            << " src0_stride=" << 16 * (i16 ? 2 : 1) << (pick(0, 1) ? " acc" : "");
+        out << "matmul dst=S+0x8000 src0=S+" << pick(0, 64) * 2
+            << " src1=S+0x4000 m=" << m << " k=" << k << " n=" << n
+            << (i16 ? " type=i16" : " type=i8") << " src0_stride=" << 16 * (i16 ? 2 : 1)
+            << (pick(0, 1) ? " acc" : "");
         if (pick(0, 2) == 0) out << " bias=S+0xC000 relu";
         out << '\n';
         if (pick(0, 3) == 0) {
           out << "matmul dst=S+0xE000 src0=S src1=S+0x4000 m=" << m << " k=" << k
-              << " n=" << n << " out=i8 scale=" << pick(1, 3000) << " shift=" << pick(8, 20)
-              << " relu\n";
+              << " n=" << n << " out=i8 scale=" << pick(1, 3000)
+              << " shift=" << pick(8, 20) << " relu\n";
         }
         break;
       }
@@ -301,17 +323,17 @@ std::string random_program(std::mt19937& rng) {
             << " cols=" << pick(1, 30) << (pick(0, 1) ? " bcast" : "") << '\n';
         break;
       case 2:
-        out << "relu dst=S+0x8000 src0=S+0x8000 rows=" << pick(1, 10) << " cols="
-            << pick(1, 40) << '\n';
+        out << "relu dst=S+0x8000 src0=S+0x8000 rows=" << pick(1, 10)
+            << " cols=" << pick(1, 40) << '\n';
         break;
       case 3:
-        out << "requant dst=S+0xE000 src0=S+0x8000 rows=" << pick(1, 10) << " cols="
-            << pick(1, 40) << " out=" << (pick(0, 1) ? "i8" : "i16")
+        out << "requant dst=S+0xE000 src0=S+0x8000 rows=" << pick(1, 10)
+            << " cols=" << pick(1, 40) << " out=" << (pick(0, 1) ? "i8" : "i16")
             << " scale=" << pick(-500, 5000) << " shift=" << pick(0, 24) << '\n';
         break;
       case 4:
-        out << "dma dst=0x20000 src0=S+0x8000 rows=" << pick(1, 8) << " cols=" << pick(1, 64)
-            << " src0_stride=64\nsync\n";
+        out << "dma dst=0x20000 src0=S+0x8000 rows=" << pick(1, 8)
+            << " cols=" << pick(1, 64) << " src0_stride=64\nsync\n";
         break;
     }
   }
@@ -332,13 +354,15 @@ void test_cycle_matches_functional() {
     const auto program = accel::assemble(source);
     accel::FunctionalSim(functional_memory).run(program);
     accel::CycleSim(cycle_memory).run(program);
-    const bool equal = functional_memory.read(0, 1 << 20) == cycle_memory.read(0, 1 << 20) &&
-                       functional_memory.read(accel::kSpmBase, 1 << 16) ==
-                           cycle_memory.read(accel::kSpmBase, 1 << 16);
+    const bool equal =
+        functional_memory.read(0, 1 << 20) == cycle_memory.read(0, 1 << 20) &&
+        functional_memory.read(accel::kSpmBase, 1 << 16) ==
+            cycle_memory.read(accel::kSpmBase, 1 << 16);
     if (!equal) std::cerr << "mismatch on program:\n" << source;
     all_equal = all_equal && equal;
   }
-  check(all_equal, "cycle simulator results equal the functional simulator on 40 programs");
+  check(all_equal,
+        "cycle simulator results equal the functional simulator on 40 programs");
 }
 
 void test_trace_is_written() {
@@ -352,7 +376,8 @@ void test_trace_is_written() {
   )"));
   const auto json = sim.trace().to_json();
   check(json.find("\"traceEvents\"") != std::string::npos, "trace has an event list");
-  check(json.find("\"load weights\"") != std::string::npos, "trace has the weight load");
+  check(json.find("\"load weights\"") != std::string::npos,
+        "trace has the weight load");
   check(json.find("\"stream\"") != std::string::npos, "trace has the stream phase");
 }
 

@@ -25,8 +25,8 @@ std::vector<Instr> load_program(const std::string& path) {
   const auto bytes = read_file(path);
   const bool is_text = path.ends_with(".s") || path.ends_with(".asm");
   if (is_text) {
-    return assemble(std::string_view(reinterpret_cast<const char*>(bytes.data()),
-                                     bytes.size()));
+    return assemble(
+        std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
   }
   return decode_program(bytes);
 }

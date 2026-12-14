@@ -40,8 +40,8 @@ Region Memory::check_2d(uint32_t addr, uint32_t rows, uint32_t row_bytes,
                         uint32_t pitch) const {
   const Region region = region_of(addr);
   if (rows == 0 || row_bytes == 0) return region;
-  const uint64_t last = static_cast<uint64_t>(addr) +
-                        static_cast<uint64_t>(rows - 1) * pitch + row_bytes;
+  const uint64_t last =
+      static_cast<uint64_t>(addr) + static_cast<uint64_t>(rows - 1) * pitch + row_bytes;
   if (last > UINT32_MAX + 1ULL) {
     throw MemoryError("2D access at " + to_hex(addr) + " wraps the address space");
   }

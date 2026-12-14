@@ -12,8 +12,8 @@ namespace accel {
 
 inline constexpr uint32_t kDramBase = 0x0000'0000;
 inline constexpr uint32_t kSpmBase = 0x8000'0000;
-inline constexpr uint32_t kDefaultDramBytes = 64U << 20;   // 64 MiB
-inline constexpr uint32_t kDefaultSpmBytes = 256U << 10;   // 256 KiB
+inline constexpr uint32_t kDefaultDramBytes = 64U << 20;  // 64 MiB
+inline constexpr uint32_t kDefaultSpmBytes = 256U << 10;  // 256 KiB
 
 enum class Region { kDram, kSpm };
 
@@ -37,7 +37,8 @@ class Memory {
   std::span<const uint8_t> bytes(uint32_t addr, size_t length) const;
 
   // Checks that every row of a 2D access stays inside one region. Returns its region.
-  Region check_2d(uint32_t addr, uint32_t rows, uint32_t row_bytes, uint32_t pitch) const;
+  Region check_2d(uint32_t addr, uint32_t rows, uint32_t row_bytes,
+                  uint32_t pitch) const;
 
   void write(uint32_t addr, std::span<const uint8_t> data);
   std::vector<uint8_t> read(uint32_t addr, size_t length) const;

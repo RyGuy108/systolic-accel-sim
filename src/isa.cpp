@@ -146,7 +146,8 @@ void encode(const Instr& instr, std::span<uint8_t, kInstrBytes> out) {
   }
 
   write_word(out, 0,
-             static_cast<uint32_t>(instr.op) | (static_cast<uint32_t>(instr.flags) << 8) |
+             static_cast<uint32_t>(instr.op) |
+                 (static_cast<uint32_t>(instr.flags) << 8) |
                  (static_cast<uint32_t>(instr.in_type) << 16) |
                  (static_cast<uint32_t>(instr.out_type) << 24));
   write_word(out, 1, instr.dst);
@@ -201,7 +202,7 @@ std::vector<uint8_t> encode_program(const std::vector<Instr>& program) {
   std::vector<uint8_t> bytes(program.size() * kInstrBytes);
   for (size_t i = 0; i < program.size(); ++i) {
     encode(program[i], std::span<uint8_t, kInstrBytes>(bytes.data() + i * kInstrBytes,
-                                                        kInstrBytes));
+                                                       kInstrBytes));
   }
   return bytes;
 }
@@ -213,8 +214,8 @@ std::vector<Instr> decode_program(std::span<const uint8_t> bytes) {
   std::vector<Instr> program;
   program.reserve(bytes.size() / kInstrBytes);
   for (size_t offset = 0; offset < bytes.size(); offset += kInstrBytes) {
-    program.push_back(
-        decode(std::span<const uint8_t, kInstrBytes>(bytes.data() + offset, kInstrBytes)));
+    program.push_back(decode(
+        std::span<const uint8_t, kInstrBytes>(bytes.data() + offset, kInstrBytes)));
   }
   return program;
 }
@@ -222,7 +223,9 @@ std::vector<Instr> decode_program(std::span<const uint8_t> bytes) {
 std::string disassemble(const Instr& instr) {
   std::ostringstream out;
   out << opcode_name(instr.op);
-  auto field = [&](const char* name, uint32_t value) { out << ' ' << name << '=' << value; };
+  auto field = [&](const char* name, uint32_t value) {
+    out << ' ' << name << '=' << value;
+  };
   auto address = [&](const char* name, uint32_t value) {
     out << ' ' << name << '=' << hex(value);
   };
