@@ -1,0 +1,9 @@
+/build/
+/build-*/
+__pycache__/
+*.pyc
+.pytest_cache/
+/out/
+/data/
+*.trace.json
+.DS_Store
