@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="262" viewBox="0 0 760 262" role="img" aria-label="Simulated cycles for 256 MNIST images after each optimization">
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}.t,.h{fill:#191919}.s{fill:#666666}.bar{fill:#257de0}.axis{stroke:#d0d0d0}
+.t{font-size:13px}.s{font-size:12px}.h{font-size:14px;font-weight:600}
+@media (prefers-color-scheme: dark){.t,.h{fill:#efefef}.s{fill:#9c9c9c}.bar{fill:#338ced}.axis{stroke:#444444}}
+</style>
+<text class="h" x="0" y="18">Cycles for 256 MNIST images, 784-128-10 MLP (lower is better)</text>
+<line x1="210" y1="36" x2="210" y2="240" class="axis" stroke-width="1"/>
+<path class="bar" d="M210 44h356.0a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-356.0z"><title>Phase 3 baseline (int16): 2,042,421 cycles</title></path>
+<text class="t" x="200" y="59" text-anchor="end">Phase 3 baseline (int16)</text>
+<text class="t" x="578.0" y="59">2.04M<tspan class="s"></tspan></text>
+<path class="bar" d="M210 82h115.6a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-115.6z"><title>int8: 678,591 cycles</title></path>
+<text class="t" x="200" y="97" text-anchor="end">int8</text>
+<text class="t" x="337.6" y="97">0.68M<tspan class="s">  (3.01x)</tspan></text>
+<path class="bar" d="M210 120h113.3a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-113.3z"><title>+ fused bias and ReLU: 665,529 cycles</title></path>
+<text class="t" x="200" y="135" text-anchor="end">+ fused bias and ReLU</text>
+<text class="t" x="335.3" y="135">0.67M<tspan class="s">  (1.02x)</tspan></text>
+<path class="bar" d="M210 158h110.3a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-110.3z"><title>+ double-buffered DMA: 648,627 cycles</title></path>
+<text class="t" x="200" y="173" text-anchor="end">+ double-buffered DMA</text>
+<text class="t" x="332.3" y="173">0.65M<tspan class="s">  (1.03x)</tspan></text>
+<path class="bar" d="M210 196h77.1a4 4 0 0 1 4 4v14a4 4 0 0 1 -4 4h-77.1z"><title>+ bank-aware layout: 460,098 cycles</title></path>
+<text class="t" x="200" y="211" text-anchor="end">+ bank-aware layout</text>
+<text class="t" x="299.1" y="211">0.46M<tspan class="s">  (1.41x)</tspan></text>
+<text class="s" x="210" y="256">Each bar adds one optimization to the bar above. Overall 4.4x fewer cycles.</text>
+</svg>

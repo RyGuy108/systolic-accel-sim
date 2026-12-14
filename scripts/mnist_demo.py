@@ -3,6 +3,7 @@
 
     python scripts/mnist_demo.py                 # int16, all 10,000 test images
     python scripts/mnist_demo.py --dtype int8    # int8 weights and activations
+    python scripts/mnist_demo.py --no-opt        # phase 3 code generation (no phase 4 passes)
     python scripts/mnist_demo.py --cycle-batch 64 --trace out/mnist.trace.json
 """
 
@@ -22,7 +23,7 @@ import torch  # noqa: E402
 
 from accelc import Device  # noqa: E402
 from accelc import mnist  # noqa: E402
-from accelc.compiler import compile_model  # noqa: E402
+from accelc.compiler import Options, compile_model  # noqa: E402
 from accelc.isa import DType, encode_program  # noqa: E402
 
 
@@ -37,8 +38,11 @@ def main() -> int:
     parser.add_argument("--trace", type=Path, help="Chrome trace of the cycle run")
     parser.add_argument("--program", type=Path, help="write the cycle run's program here")
     parser.add_argument("--json", type=Path, help="write the results here")
+    parser.add_argument("--no-opt", action="store_true",
+                        help="skip fusion, double buffering and the bank-aware layout")
     args = parser.parse_args()
     dtype = {"int16": DType.I16, "int8": DType.I8}[args.dtype]
+    options = Options() if args.no_opt else Options(True, True, True)
 
     train_x, train_y, test_x, test_y = mnist.load(args.data)
     test_x, test_y = test_x[:args.test_images], test_y[:args.test_images]
@@ -55,7 +59,7 @@ def main() -> int:
     calibration = train_x[:2000]
 
     with Device("functional", dram_mib=128) as dev:
-        compiled = compile_model(model, calibration, dev, dtype)
+        compiled = compile_model(model, calibration, dev, dtype, options)
         logits, _ = compiled.run(test_x)
         reference = compiled.quant.reference(compiled.quant.quantize_input(test_x))
         sim_pred = logits.argmax(1)
@@ -69,7 +73,7 @@ def main() -> int:
     if args.cycle_batch:
         batch = test_x[:args.cycle_batch]
         with Device("cycle") as dev:
-            compiled = compile_model(model, calibration, dev, dtype)
+            compiled = compile_model(model, calibration, dev, dtype, options)
             trace = str(args.trace) if args.trace else None
             if args.trace:
                 args.trace.parent.mkdir(parents=True, exist_ok=True)

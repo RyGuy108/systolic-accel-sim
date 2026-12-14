@@ -107,6 +107,21 @@ def pack_weights(weight: np.ndarray, np_dtype) -> np.ndarray:
 
 
 @dataclass
+class Options:
+    """Phase 4 optimizations; all off is the phase 3 baseline."""
+
+    fuse: bool = False  # bias and ReLU in the last matmul of each tile, no vector ADD/RELU
+    double_buffer: bool = False  # async DMA into a second X/W buffer while the array works
+    # Store X in 32-byte column groups and C as one 32-byte-wide plane per 8 outputs, so
+    # the array's input read and partial-sum read never ask for the same bank.
+    bank_layout: bool = False
+
+    @property
+    def buffers(self) -> int:
+        return 2 if self.double_buffer else 1
+
+
+@dataclass
 class TilePlan:
     """How one layer is split up: rows per block (mb) and inputs per K-chunk (kc)."""
 
@@ -115,30 +130,43 @@ class TilePlan:
     bias: int
     c: int
     y: int
-    x: int
-    w: int
+    x: list[int]
+    w: list[int]
     end: int
 
 
-def plan_layer(m: int, k: int, n: int, es: int, out_es: int,
-               budget: int = SPM_BYTES) -> TilePlan:
+GROUP = 32  # bytes per row of an X column group or a C plane (four bank words)
+
+
+def plan_layer(m: int, k: int, n: int, es: int, out_es: int, buffers: int = 1,
+               banked: bool = False, budget: int = SPM_BYTES) -> TilePlan:
     nt = ceil_div(n, ARRAY_DIM)
     k_padded = ceil_div(k, ARRAY_DIM) * ARRAY_DIM
 
     def layout(mb: int, kc: int) -> TilePlan:
         bias = SPM_BASE
         c = bias + align(n * 4)
-        y = c + align(mb * n * 4)
-        x = y + align(mb * n * out_es)
-        w = x + align(mb * kc * es)
-        end = w + align(kc // ARRAY_DIM * nt * ARRAY_DIM * ARRAY_DIM * es)
-        return TilePlan(mb, kc, bias, c, y, x, w, end)
+        c_bytes = nt * align(mb * GROUP) if banked else mb * n * 4
+        x_bytes = ceil_div(kc * es, GROUP) * align(mb * GROUP) if banked else mb * kc * es
+        y = c + align(c_bytes)
+        addr = y + align(mb * n * out_es)
+        x = []
+        for _ in range(buffers):
+            x.append(addr)
+            addr += align(x_bytes)
+        w = []
+        for _ in range(buffers):
+            w.append(addr)
+            addr += align(kc // ARRAY_DIM * nt * ARRAY_DIM * ARRAY_DIM * es)
+        return TilePlan(mb, kc, bias, c, y, x, w, addr)
 
     def fits(plan: TilePlan) -> bool:
         return plan.end - SPM_BASE <= budget
 
     # Prefer tall blocks: every block reloads all of the weights.
     mb = min(m, 1024)
+    if banked and mb > 1:
+        mb -= mb % 2  # keeps every plane on a 64-byte boundary
     while mb > 1 and not fits(layout(mb, ARRAY_DIM)):
         mb = max(1, mb // 2)
     if not fits(layout(mb, ARRAY_DIM)):
@@ -161,51 +189,120 @@ class LayerBuffers:
 
 
 def emit_layer(program: list[Instr], layer: QuantLayer, dtype: DType, m: int,
-               x_addr: int, bufs: LayerBuffers, plan: TilePlan):
+               x_addr: int, bufs: LayerBuffers, plan: TilePlan, options: Options):
     es = dtype.size
-    out_type = DType.I32 if layer.final else dtype
     k, n = layer.k, layer.n
     nt = ceil_div(n, ARRAY_DIM)
     kt_total = ceil_div(k, ARRAY_DIM)
     tile_bytes = ARRAY_DIM * ARRAY_DIM * es
+    steps = [(row0, k0) for row0 in range(0, m, plan.mb) for k0 in range(0, k, plan.kc)]
+    copy = isa.dma if options.double_buffer else isa.load
+    banked = options.bank_layout
+    plane = align(plan.mb * GROUP)  # distance between X groups and between C planes
+
+    def a_addr(buf: int, kt: int) -> int:
+        if not banked:
+            return plan.x[buf] + kt * ARRAY_DIM * es
+        group, offset = divmod(kt * ARRAY_DIM * es, GROUP)
+        return plan.x[buf] + group * plane + offset
+
+    def c_addr(t: int) -> int:
+        return plan.c + (t * plane if banked else t * ARRAY_DIM * 4)
+
+    c_pitch = GROUP if banked else n * 4
+
+    def fetch(index: int):
+        row0, k0 = steps[index]
+        mb, kc = min(plan.mb, m - row0), min(plan.kc, k - k0)
+        buf = index % options.buffers
+        src = x_addr + (row0 * k + k0) * es
+        if banked:
+            for group, col in enumerate(range(0, kc * es, GROUP)):
+                program.append(copy(plan.x[buf] + group * plane, src + col, mb,
+                                    min(GROUP, kc * es - col), dst_stride=GROUP,
+                                    src_stride=k * es))
+        else:
+            program.append(copy(plan.x[buf], src, mb, kc * es, src_stride=k * es))
+        program.append(copy(plan.w[buf], bufs.weights + k0 // ARRAY_DIM * nt * tile_bytes,
+                            ceil_div(kc, ARRAY_DIM) * nt, tile_bytes))
+
+    def store_y(row0: int, mb: int):
+        dst = bufs.output + row0 * n * es
+        if options.double_buffer:
+            program.append(isa.dma(dst, plan.y, mb, n * es))
+        else:
+            program.append(isa.store(dst, plan.y, mb, n * es))
 
     program.append(isa.load(plan.bias, bufs.bias, 1, n * 4))
-    for row0 in range(0, m, plan.mb):
-        mb = min(plan.mb, m - row0)
-        for k0 in range(0, k, plan.kc):
-            kc = min(plan.kc, k - k0)
-            kt0, kts = k0 // ARRAY_DIM, ceil_div(kc, ARRAY_DIM)
-            program.append(isa.load(plan.x, x_addr + (row0 * k + k0) * es, mb, kc * es,
-                                    src_stride=k * es))
-            program.append(isa.load(plan.w, bufs.weights + kt0 * nt * tile_bytes,
-                                    kts * nt, tile_bytes))
-            for t in range(nt):
-                for kt in range(kts):
-                    program.append(isa.matmul(
-                        dst=plan.c + t * ARRAY_DIM * 4,
-                        a=plan.x + kt * ARRAY_DIM * es,
-                        w=plan.w + (kt * nt + t) * tile_bytes,
-                        m=mb, k=min(ARRAY_DIM, kc - kt * ARRAY_DIM),
-                        n=min(ARRAY_DIM, n - t * ARRAY_DIM), in_type=dtype,
-                        a_stride=kc * es, dst_stride=n * 4, acc=(kt0 + kt) > 0))
-        program.append(isa.add(plan.c, plan.c, plan.bias, mb, n, broadcast=True))
-        if layer.relu:
-            program.append(isa.relu(plan.c, plan.c, mb, n))
-        if layer.final:
-            program.append(isa.store(bufs.output + row0 * n * 4, plan.c, mb, n * 4))
+    if options.double_buffer:
+        fetch(0)
+    pending_store = None  # (row0, mb) of a Y block whose store waits for the next step
+    for index, (row0, k0) in enumerate(steps):
+        mb, kc = min(plan.mb, m - row0), min(plan.kc, k - k0)
+        buf = index % options.buffers
+        if options.double_buffer:
+            program.append(isa.sync())  # this step's copies (issued one step ago) are done
+            if index + 1 < len(steps):
+                fetch(index + 1)
+            if pending_store:
+                store_y(*pending_store)  # overlaps with this step's matmuls
+                pending_store = None
         else:
-            program.append(isa.requant(plan.y, plan.c, mb, n, out_type,
-                                       layer.requant_scale, layer.requant_shift))
-            program.append(isa.store(bufs.output + row0 * n * es, plan.y, mb, n * es))
-    assert kt_total >= 1
+            fetch(index)
+        kt0, kts = k0 // ARRAY_DIM, ceil_div(kc, ARRAY_DIM)
+        for t in range(nt):
+            for kt in range(kts):
+                last = kt0 + kt == kt_total - 1
+                epilogue = {}
+                if options.fuse and last:
+                    epilogue = dict(bias=plan.bias + t * ARRAY_DIM * 4, relu=layer.relu)
+                program.append(isa.matmul(
+                    dst=c_addr(t), a=a_addr(buf, kt),
+                    w=plan.w[buf] + (kt * nt + t) * tile_bytes,
+                    m=mb, k=min(ARRAY_DIM, kc - kt * ARRAY_DIM),
+                    n=min(ARRAY_DIM, n - t * ARRAY_DIM), in_type=dtype,
+                    a_stride=GROUP if banked else kc * es, dst_stride=c_pitch,
+                    acc=(kt0 + kt) > 0, **epilogue))
+        if k0 + plan.kc < k:
+            continue  # more K-chunks for this block
+        # The epilogue works on C as a whole, or plane by plane in the bank layout.
+        pieces = ([(c_addr(t), t * ARRAY_DIM, min(ARRAY_DIM, n - t * ARRAY_DIM))
+                   for t in range(nt)] if banked else [(plan.c, 0, n)])
+        if not options.fuse:
+            for c, col, cols in pieces:
+                program.append(isa.add(c, c, plan.bias + col * 4, mb, cols, broadcast=True,
+                                       dst_stride=c_pitch, a_stride=c_pitch))
+                if layer.relu:
+                    program.append(isa.relu(c, c, mb, cols, dst_stride=c_pitch,
+                                            src_stride=c_pitch))
+        if layer.final:
+            # C is reused by the next block, so this copy must finish first either way.
+            copy_c = isa.dma if options.double_buffer else isa.store
+            for c, col, cols in pieces:
+                program.append(copy_c(bufs.output + (row0 * n + col) * 4, c, mb, cols * 4,
+                                      dst_stride=n * 4, src_stride=c_pitch))
+        else:
+            for c, col, cols in pieces:
+                program.append(isa.requant(plan.y + col * es, c, mb, cols, dtype,
+                                           layer.requant_scale, layer.requant_shift,
+                                           dst_stride=n * es, src_stride=c_pitch))
+            if options.double_buffer:
+                pending_store = (row0, mb)
+            else:
+                store_y(row0, mb)
+    if pending_store:
+        store_y(*pending_store)
+    if options.double_buffer:
+        program.append(isa.sync())  # the next layer reads this layer's output
 
 
 class CompiledModel:
     """A quantized model with its weights on a device, ready to run batches."""
 
-    def __init__(self, quant: QuantModel, device):
+    def __init__(self, quant: QuantModel, device, options: Options | None = None):
         self.quant = quant
         self.device = device
+        self.options = options or Options()
         np_dtype = quant.np_dtype
         self.buffers = []
         for layer in quant.layers:
@@ -227,8 +324,10 @@ class CompiledModel:
         addr = x_addr
         for layer, (w, b), out in zip(self.quant.layers, self.buffers, outputs):
             out_es = 0 if layer.final else es  # the last layer stores C, not Y
-            plan = plan_layer(m, layer.k, layer.n, es, out_es)
-            emit_layer(program, layer, self.dtype, m, addr, LayerBuffers(w, b, out), plan)
+            plan = plan_layer(m, layer.k, layer.n, es, out_es, self.options.buffers,
+                              self.options.bank_layout)
+            emit_layer(program, layer, self.dtype, m, addr, LayerBuffers(w, b, out), plan,
+                       self.options)
             addr = out
         program.append(isa.halt())
         return program
@@ -258,7 +357,7 @@ class CompiledModel:
         return self.run_quantized(self.quant.quantize_input(x), trace_path)
 
 
-def compile_model(model, calibration: np.ndarray, device, dtype: DType = DType.I16
-                  ) -> CompiledModel:
+def compile_model(model, calibration: np.ndarray, device, dtype: DType = DType.I16,
+                  options: Options | None = None) -> CompiledModel:
     """Capture a torch model, quantize it with calibration data and load it on a device."""
-    return CompiledModel(quantize_model(capture(model), calibration, dtype), device)
+    return CompiledModel(quantize_model(capture(model), calibration, dtype), device, options)
